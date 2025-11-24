@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/restic/restic/internal/debug"
@@ -69,6 +70,11 @@ type RestoreOptions struct {
 	Delete              bool
 	ExcludeXattrPattern []string
 	IncludeXattrPattern []string
+	BackupReportURL     string
+	BackupRecordID      string
+	BackupBusinessType  string
+	BackupTimepoint     string
+	UpdateBackupStatus  bool
 }
 
 func (opts *RestoreOptions) AddFlags(f *pflag.FlagSet) {
@@ -86,6 +92,10 @@ func (opts *RestoreOptions) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&opts.Verify, "verify", false, "verify restored files content")
 	f.Var(&opts.Overwrite, "overwrite", "overwrite behavior, one of (always|if-changed|if-newer|never)")
 	f.BoolVar(&opts.Delete, "delete", false, "delete files from target directory if they do not exist in snapshot. Use '--dry-run -vv' to check what would be deleted")
+	f.StringVar(&opts.BackupReportURL, "backup-report-url", "", "Restore data report server URL")
+	f.StringVar(&opts.BackupRecordID, "backup-record-id", "", "Restore record ID")
+	f.StringVar(&opts.BackupBusinessType, "backup-business-type", "", "Restore business type")
+	f.StringVar(&opts.BackupTimepoint, "backup-timepoint", "", "Restore timepoint")
 }
 
 func runRestore(ctx context.Context, opts RestoreOptions, gopts GlobalOptions,
@@ -164,8 +174,32 @@ func runRestore(ctx context.Context, opts RestoreOptions, gopts GlobalOptions,
 	} else {
 		printer = restoreui.NewTextProgress(term, gopts.verbosity)
 	}
-
-	progress := restoreui.NewProgress(printer, calculateProgressInterval(!gopts.Quiet, gopts.JSON))
+	// 默认进度更新时间间隔
+	interval := calculateProgressInterval(!gopts.Quiet, gopts.JSON)
+	// 构造 BackupReporter 并启动
+	backupReporter := (*ui.BackupReporter)(nil)
+	taskReporter := (*ui.TaskReporter)(nil)
+	if opts.BackupReportURL != "" {
+		backupReporter = ui.NewBackupReporter(opts.BackupReportURL, opts.BackupRecordID, opts.BackupBusinessType)
+		interval = 20 * time.Second
+		taskReporter = ui.NewTaskReporter(opts.BackupReportURL, opts.BackupRecordID, opts.BackupBusinessType, opts.BackupTimepoint)
+	}
+	defer func() {
+		if taskReporter != nil {
+			var reportErr error
+			if err == nil {
+				reportErr = taskReporter.ReportTaskComplete(ui.StatusSuccess)
+			} else if strings.Contains(err.Error(), "context canceled") {
+				reportErr = taskReporter.ReportTaskComplete(ui.StatusStop)
+			} else {
+				reportErr = taskReporter.ReportTaskComplete(ui.StatusFailed)
+			}
+			if reportErr != nil {
+				Warnf("failed to report final backup status: %v\n", reportErr)
+			}
+		}
+	}()
+	progress := restoreui.NewProgress(printer, interval, backupReporter)
 	res := restorer.NewRestorer(repo, sn, restorer.Options{
 		DryRun:    opts.DryRun,
 		Sparse:    opts.Sparse,

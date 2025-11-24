@@ -49,7 +49,7 @@ func TestProgress(t *testing.T) {
 	t.Parallel()
 
 	prnt := &mockPrinter{}
-	prog := NewProgress(prnt, time.Millisecond)
+	prog := NewProgress(prnt, time.Millisecond, nil)
 
 	prog.StartFile("foo")
 	prog.CompleteBlob(1024)

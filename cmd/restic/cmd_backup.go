@@ -78,31 +78,36 @@ Exit status is 12 if the password is incorrect.
 type BackupOptions struct {
 	filter.ExcludePatternOptions
 
-	Parent            string
-	GroupBy           restic.SnapshotGroupByOptions
-	Force             bool
-	ExcludeOtherFS    bool
-	ExcludeIfPresent  []string
-	ExcludeCaches     bool
-	ExcludeLargerThan string
-	ExcludeCloudFiles bool
-	Stdin             bool
-	StdinFilename     string
-	StdinCommand      bool
-	Tags              restic.TagLists
-	Host              string
-	FilesFrom         []string
-	FilesFromVerbatim []string
-	FilesFromRaw      []string
-	TimeStamp         string
-	WithAtime         bool
-	IgnoreInode       bool
-	IgnoreCtime       bool
-	UseFsSnapshot     bool
-	DryRun            bool
-	ReadConcurrency   uint
-	NoScan            bool
-	SkipIfUnchanged   bool
+	Parent             string
+	GroupBy            restic.SnapshotGroupByOptions
+	Force              bool
+	ExcludeOtherFS     bool
+	ExcludeIfPresent   []string
+	ExcludeCaches      bool
+	ExcludeLargerThan  string
+	ExcludeCloudFiles  bool
+	Stdin              bool
+	StdinFilename      string
+	StdinCommand       bool
+	Tags               restic.TagLists
+	Host               string
+	FilesFrom          []string
+	FilesFromVerbatim  []string
+	FilesFromRaw       []string
+	TimeStamp          string
+	WithAtime          bool
+	IgnoreInode        bool
+	IgnoreCtime        bool
+	UseFsSnapshot      bool
+	DryRun             bool
+	ReadConcurrency    uint
+	NoScan             bool
+	SkipIfUnchanged    bool
+	BackupReportURL    string
+	BackupRecordID     string
+	BackupBusinessType string
+	BackupTimepoint    string
+	UpdateBackupStatus bool
 }
 
 func (opts *BackupOptions) AddFlags(f *pflag.FlagSet) {
@@ -143,6 +148,12 @@ func (opts *BackupOptions) AddFlags(f *pflag.FlagSet) {
 		f.BoolVar(&opts.ExcludeCloudFiles, "exclude-cloud-files", false, "excludes online-only cloud files (such as OneDrive Files On-Demand)")
 	}
 	f.BoolVar(&opts.SkipIfUnchanged, "skip-if-unchanged", false, "skip snapshot creation if identical to parent snapshot")
+
+	f.StringVar(&opts.BackupReportURL, "backup-report-url", "", "Backup data report server URL")
+	f.StringVar(&opts.BackupRecordID, "backup-record-id", "", "Backup record ID")
+	f.StringVar(&opts.BackupBusinessType, "backup-business-type", "", "Backup business type")
+	f.StringVar(&opts.BackupTimepoint, "backup-timepoint", "", "Backup timepoint")
+	f.BoolVar(&opts.UpdateBackupStatus, "update-backup-status", false, "Update backup status")
 
 	// parse read concurrency from env, on error the default value will be used
 	readConcurrency, _ := strconv.ParseUint(os.Getenv("RESTIC_READ_CONCURRENCY"), 10, 32)
@@ -522,8 +533,32 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts GlobalOptions, ter
 	} else {
 		progressPrinter = backup.NewTextProgress(term, gopts.verbosity)
 	}
-	progressReporter := backup.NewProgress(progressPrinter,
-		calculateProgressInterval(!gopts.Quiet, gopts.JSON))
+	// 默认进度更新时间间隔
+	interval := calculateProgressInterval(!gopts.Quiet, gopts.JSON)
+	// 构造 BackupReporter 并启动
+	backupReporter := (*ui.BackupReporter)(nil)
+	taskReporter := (*ui.TaskReporter)(nil)
+	if opts.BackupReportURL != "" {
+		backupReporter = ui.NewBackupReporter(opts.BackupReportURL, opts.BackupRecordID, opts.BackupBusinessType)
+		interval = 20 * time.Second
+		taskReporter = ui.NewTaskReporter(opts.BackupReportURL, opts.BackupRecordID, opts.BackupBusinessType, opts.BackupTimepoint)
+	}
+	defer func() {
+		if taskReporter != nil {
+			var reportErr error
+			if err == nil {
+				reportErr = taskReporter.ReportTaskComplete(ui.StatusSuccess)
+			} else if strings.Contains(err.Error(), "context canceled") {
+				reportErr = taskReporter.ReportTaskComplete(ui.StatusStop)
+			} else {
+				reportErr = taskReporter.ReportTaskComplete(ui.StatusFailed)
+			}
+			if reportErr != nil {
+				Warnf("failed to report final backup status: %v\n", reportErr)
+			}
+		}
+	}()
+	progressReporter := backup.NewProgress(progressPrinter, interval, backupReporter)
 	defer progressReporter.Done()
 
 	// rejectByNameFuncs collect functions that can reject items from the backup based on path only

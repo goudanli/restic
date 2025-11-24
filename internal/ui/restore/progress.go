@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
 )
 
@@ -25,7 +26,8 @@ type Progress struct {
 	s               State
 	started         time.Time
 
-	printer ProgressPrinter
+	printer        ProgressPrinter
+	backupReporter *ui.BackupReporter
 }
 
 type progressInfoEntry struct {
@@ -52,11 +54,12 @@ const (
 	ActionDeleted       ItemAction = "deleted"
 )
 
-func NewProgress(printer ProgressPrinter, interval time.Duration) *Progress {
+func NewProgress(printer ProgressPrinter, interval time.Duration, backupReporter *ui.BackupReporter) *Progress {
 	p := &Progress{
 		progressInfoMap: make(map[string]progressInfoEntry),
 		started:         time.Now(),
 		printer:         printer,
+		backupReporter:  backupReporter,
 	}
 	p.updater = *progress.NewUpdater(interval, p.update)
 	return p
@@ -70,6 +73,11 @@ func (p *Progress) update(runtime time.Duration, final bool) {
 		p.printer.Update(p.s, runtime)
 	} else {
 		p.printer.Finish(p.s, runtime)
+	}
+
+	if p.backupReporter != nil {
+		p.backupReporter.SendReport(p.s.AllBytesTotal, p.s.AllBytesWritten, p.s.AllBytesWritten)
+		p.backupReporter.SendHeartBeat()
 	}
 }
 

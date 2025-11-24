@@ -56,7 +56,7 @@ func (p *mockPrinter) Finish(progress State, _ time.Duration) {
 
 func testProgress(fn func(progress *Progress) bool) (printerTrace, itemTrace, errorTrace) {
 	printer := &mockPrinter{}
-	progress := NewProgress(printer, 0)
+	progress := NewProgress(printer, 0, nil)
 	final := fn(progress)
 	progress.update(0, final)
 	trace := append(printerTrace{}, printer.trace...)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/restic/restic/internal/archiver"
 	"github.com/restic/restic/internal/restic"
+	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
 )
 
@@ -42,15 +43,17 @@ type Progress struct {
 	processed, total Counter
 	errors           uint
 
-	printer ProgressPrinter
+	printer        ProgressPrinter
+	backupReporter *ui.BackupReporter
 }
 
-func NewProgress(printer ProgressPrinter, interval time.Duration) *Progress {
+func NewProgress(printer ProgressPrinter, interval time.Duration, backupReporter *ui.BackupReporter) *Progress {
 	p := &Progress{
-		start:        time.Now(),
-		currentFiles: make(map[string]struct{}),
-		printer:      printer,
-		estimator:    *newRateEstimator(time.Now()),
+		start:          time.Now(),
+		currentFiles:   make(map[string]struct{}),
+		printer:        printer,
+		estimator:      *newRateEstimator(time.Now()),
+		backupReporter: backupReporter,
 	}
 	p.Updater = *progress.NewUpdater(interval, func(_ time.Duration, final bool) {
 		if final {
@@ -73,8 +76,12 @@ func NewProgress(printer ProgressPrinter, interval time.Duration) *Progress {
 					secondsRemaining = uint64(todo / rate)
 				}
 			}
-
-			p.printer.Update(p.total, p.processed, p.errors, p.currentFiles, p.start, secondsRemaining)
+			if p.backupReporter == nil {
+				p.printer.Update(p.total, p.processed, p.errors, p.currentFiles, p.start, secondsRemaining)
+			} else {
+				p.backupReporter.SendReport(p.total.Bytes, p.processed.Bytes, p.processed.Bytes)
+				p.backupReporter.SendHeartBeat()
+			}
 		}
 	})
 	return p
@@ -174,4 +181,7 @@ func (p *Progress) Finish(snapshotID restic.ID, summary *archiver.Summary, dryru
 	// wait for the status update goroutine to shut down
 	p.Updater.Done()
 	p.printer.Finish(snapshotID, summary, dryrun)
+	if p.backupReporter != nil {
+		p.backupReporter.SendReport(p.total.Bytes, p.processed.Bytes, summary.ItemStats.DataSizeInRepo+summary.ItemStats.TreeSizeInRepo)
+	}
 }

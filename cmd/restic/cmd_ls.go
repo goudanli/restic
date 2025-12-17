@@ -410,9 +410,9 @@ func runLs(ctx context.Context, opts LsOptions, gopts GlobalOptions, args []stri
 		return err
 	}
 
-	if err := printer.Snapshot(sn); err != nil {
-		return err
-	}
+	// if err := printer.Snapshot(sn); err != nil {
+	// 	return err
+	// }
 
 	processNode := func(_ restic.ID, nodepath string, node *restic.Node, err error) error {
 		if err != nil {
@@ -424,9 +424,18 @@ func runLs(ctx context.Context, opts LsOptions, gopts GlobalOptions, args []stri
 
 		printedDir := false
 		if withinDir(nodepath) {
+			needPrint := true
+			for _, dir := range dirs {
+				if nodepath == dir {
+					needPrint = false
+					break
+				}
+			}
 			// if we're within a target path, print the node
-			if err := printer.Node(nodepath, node, false); err != nil {
-				return err
+			if needPrint {
+				if err := printer.Node(nodepath, node, false); err != nil {
+					return err
+				}
 			}
 			printedDir = true
 
